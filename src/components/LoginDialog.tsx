@@ -1,0 +1,77 @@
+'use client'
+
+import { useEffect } from 'react'
+import LoginForm from './LoginForm'
+
+type Props = {
+  open: boolean
+  hint?: string
+  onClose: () => void
+  onSuccess: () => void
+}
+
+export default function LoginDialog({ open, hint, onClose, onSuccess }: Props) {
+  useEffect(() => {
+    if (!open) return
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div
+        className="absolute inset-0 bg-ink/30 backdrop-blur-sm"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="login-dialog-title"
+        className="relative w-full max-w-[400px] rounded-3xl border border-line bg-surface p-6 shadow-[0_40px_90px_-50px_rgba(17,24,39,0.7)] sm:p-7"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭"
+          className="absolute top-4 right-4 grid size-8 place-items-center rounded-lg text-ink-3 transition hover:bg-canvas hover:text-ink-2"
+        >
+          <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+          </svg>
+        </button>
+
+        <h2
+          id="login-dialog-title"
+          className="text-[20px] font-semibold tracking-tight text-ink"
+        >
+          登录
+        </h2>
+        <p className="mt-1.5 text-[13px] text-ink-2">
+          登录后会话会保存到你的账号下
+        </p>
+
+        {hint ? (
+          <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-700">
+            {hint}
+          </p>
+        ) : null}
+
+        <div className="mt-5">
+          <LoginForm onSuccess={onSuccess} />
+        </div>
+
+        <p className="mt-5 rounded-xl border border-dashed border-line bg-canvas px-3.5 py-2.5 text-[12px] leading-5 text-ink-3">
+          登录接口还没接后端：任意邮箱 + 6 位以上密码都能通过，只为把 Cookie
+          链路跑通。
+        </p>
+      </div>
+    </div>
+  )
+}
