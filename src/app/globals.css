@@ -36,6 +36,12 @@ body {
   background: #ddd6fe;
 }
 
+/* Tailwind 预置把按钮光标改成了 default，这里恢复可点击按钮的小手 */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']) {
+  cursor: pointer;
+}
+
 /* 页面底纹：两团柔光，避免纯色背景发闷 */
 .page-glow {
   background-color: var(--color-canvas);

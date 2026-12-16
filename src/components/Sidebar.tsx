@@ -86,12 +86,9 @@ export default function Sidebar({
 
         <div className="thin-scroll mt-1 flex-1 overflow-y-auto px-2 pb-2">
           {items.length === 0 ? (
-            <div className="mx-2 mt-2 rounded-xl border border-dashed border-line px-3 py-6 text-center">
-              <p className="text-[12px] text-ink-2">还没有会话</p>
-              <p className="mt-1 text-[11px] leading-5 text-ink-3">
-                {user ? '点上面「新对话」开始' : '登录后会显示历史对话'}
-              </p>
-            </div>
+            <p className="px-3 py-8 text-center text-[12px] text-ink-3">
+              暂无会话
+            </p>
           ) : (
             <ul className="flex flex-col gap-0.5">
               {items.map((item) => {

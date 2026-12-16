@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import type { SessionUser } from '@/lib/auth'
 import {
   ClientApiError,
@@ -45,6 +45,21 @@ type Props = {
   initialConversationId?: string | null
 }
 
+/** 粘贴到输入框里的图片（DataURL 预览，暂存本地） */
+type PastedImage = {
+  id: string
+  name: string
+  url: string
+  size: number
+}
+
+function createImageId() {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID()
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
 export default function ChatApp({ initialConversationId = null }: Props) {
   const [user, setUser] = useState<SessionUser | null>(null)
   const [items, setItems] = useState<Conversation[]>([])
@@ -52,6 +67,7 @@ export default function ChatApp({ initialConversationId = null }: Props) {
   // 每个会话的消息按会话 id 缓存；选中会话时按需从后端查询
   const [threads, setThreads] = useState<Record<string, ChatMessage[]>>({})
   const [draft, setDraft] = useState('')
+  const [images, setImages] = useState<PastedImage[]>([])
   const [sending, setSending] = useState(false)
   const [loadingThread, setLoadingThread] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -80,6 +96,7 @@ export default function ChatApp({ initialConversationId = null }: Props) {
     setThreads({})
     setDeletingId(null)
     setDeleteTarget(null)
+    setImages([])
     setLoadingThread(false)
     if (hint) {
       setLoginHint(hint)
@@ -192,6 +209,45 @@ export default function ChatApp({ initialConversationId = null }: Props) {
     const node = scrollRef.current
     if (node) node.scrollTop = node.scrollHeight
   }, [messages.length, activeId])
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const clipboard = event.clipboardData
+    if (!clipboard) return
+
+    const files: File[] = []
+    for (const item of Array.from(clipboard.items)) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile()
+        if (file) files.push(file)
+      }
+    }
+    if (files.length === 0) return
+    // 剪贴板里同时带文字（比如从网页复制）时，按普通文本粘贴，不拦截
+    if (clipboard.getData('text/plain').trim()) return
+
+    event.preventDefault()
+    for (const file of files) {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const url = typeof reader.result === 'string' ? reader.result : ''
+        if (!url) return
+        setImages((prev) => [
+          ...prev,
+          {
+            id: createImageId(),
+            name: file.name || '粘贴的图片',
+            url,
+            size: file.size,
+          },
+        ])
+      }
+      reader.readAsDataURL(file)
+    }
+  }
+
+  function removeImage(id: string) {
+    setImages((prev) => prev.filter((image) => image.id !== id))
+  }
 
   async function handleSend() {
     const text = draft.trim()
@@ -339,6 +395,7 @@ export default function ChatApp({ initialConversationId = null }: Props) {
     setThreads({})
     setDeletingId(null)
     setDeleteTarget(null)
+    setImages([])
     setDraft('')
     setLoadingThread(false)
     setActionError(null)
@@ -388,11 +445,7 @@ export default function ChatApp({ initialConversationId = null }: Props) {
           </h1>
 
           <div className="ml-auto flex items-center gap-2">
-            {user ? (
-              <span className="hidden text-[12px] text-ink-3 sm:inline">
-                {user.name}
-              </span>
-            ) : hydrated ? (
+            {!user && hydrated ? (
               <button
                 type="button"
                 onClick={openLogin}
@@ -417,9 +470,28 @@ export default function ChatApp({ initialConversationId = null }: Props) {
                 <p className="mt-3 text-[13px] text-ink-3">正在加载消息…</p>
               </div>
             ) : messages.length === 0 ? (
-              <p className="mt-24 text-center text-[13px] text-ink-3">
-                {active ? '暂无消息' : '暂无会话'}
-              </p>
+              <div className="mt-16 flex flex-col items-center text-center">
+                <span className="grid size-14 place-items-center rounded-2xl bg-linear-to-br from-brand to-brand-2 text-2xl text-white shadow-[0_16px_36px_-20px_rgba(79,70,229,0.9)]">
+                  ✦
+                </span>
+                <h2 className="mt-5 text-xl font-medium text-ink">
+                  {user ? `你好，${user.name}` : '开始和 Agent 聊聊'}
+                </h2>
+                <p className="mt-2 max-w-sm text-[14px] leading-6 text-ink-2">
+                  {user
+                    ? '输入消息开始新对话，后端会自动创建会话并保存消息。模型回复还没接入。'
+                    : '现在可以直接打字，发送时会提示登录；登录后会话才会保存。'}
+                </p>
+                {!user ? (
+                  <button
+                    type="button"
+                    onClick={openLogin}
+                    className="mt-6 inline-flex h-10 items-center rounded-xl bg-linear-to-r from-brand to-brand-2 px-5 text-[14px] font-medium text-white shadow-[0_12px_26px_-16px_rgba(79,70,229,0.9)] transition hover:brightness-105"
+                  >
+                    登录
+                  </button>
+                ) : null}
+              </div>
             ) : (
               messages.map((message) =>
                 message.role === 'user' ? (
@@ -451,10 +523,44 @@ export default function ChatApp({ initialConversationId = null }: Props) {
               </p>
             ) : null}
 
-            <div className="flex items-end gap-2 rounded-2xl border border-line bg-white p-2 shadow-[0_10px_30px_-24px_rgba(17,24,39,0.5)] focus-within:border-brand/40 focus-within:ring-4 focus-within:ring-brand/10">
+            <div className="rounded-2xl border border-line bg-white p-2 shadow-[0_10px_30px_-24px_rgba(17,24,39,0.5)] focus-within:border-brand/40 focus-within:ring-4 focus-within:ring-brand/10">
+              {images.length > 0 ? (
+                <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
+                  {images.map((image) => (
+                    <div
+                      key={image.id}
+                      title={image.name}
+                      className="group relative size-16 overflow-hidden rounded-xl border border-line bg-canvas"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={image.url}
+                        alt={image.name}
+                        className="size-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeImage(image.id)}
+                        aria-label="移除图片"
+                        className="absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-ink/60 text-white opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        <svg viewBox="0 0 24 24" className="size-3" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+                        </svg>
+                      </button>
+                    </div>
+                  ))}
+                  <span className="text-[12px] leading-5 text-ink-3">
+                    图片已粘贴到输入框，暂存本地；后端还没接图片上传接口，发送时只发文字
+                  </span>
+                </div>
+              ) : null}
+
+              <div className="flex items-end gap-2">
               <textarea
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                onPaste={handlePaste}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault()
@@ -485,6 +591,7 @@ export default function ChatApp({ initialConversationId = null }: Props) {
                   </svg>
                 )}
               </button>
+              </div>
             </div>
             <p className="mt-2 text-center text-[12px] text-ink-3">
               {user
