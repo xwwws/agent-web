@@ -9,6 +9,8 @@ type Props = {
   user: SessionUser | null
   open: boolean
   onSelect: (id: string) => void
+  onDelete: (id: string) => void
+  deletingId: string | null
   onNew: () => void
   onLogin: () => void
   onLogout: () => void
@@ -21,6 +23,8 @@ export default function Sidebar({
   user,
   open,
   onSelect,
+  onDelete,
+  deletingId,
   onNew,
   onLogin,
   onLogout,
@@ -92,12 +96,13 @@ export default function Sidebar({
             <ul className="flex flex-col gap-0.5">
               {items.map((item) => {
                 const isActive = item.id === activeId
+                const isDeleting = item.id === deletingId
                 return (
-                  <li key={item.id}>
+                  <li key={item.id} className="group relative">
                     <button
                       type="button"
                       onClick={() => onSelect(item.id)}
-                      className={`w-full rounded-xl px-3 py-2 text-left transition ${
+                      className={`w-full rounded-xl px-3 py-2 pr-9 text-left transition ${
                         isActive
                           ? 'bg-brand-soft text-brand'
                           : 'text-ink-2 hover:bg-canvas'
@@ -113,6 +118,23 @@ export default function Sidebar({
                       >
                         {item.updatedAtLabel}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDelete(item.id)}
+                      disabled={isDeleting}
+                      aria-label={`删除会话 ${item.title}`}
+                      title="删除会话"
+                      className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-ink-3 opacity-0 transition hover:bg-red-50 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-100"
+                    >
+                      {isDeleting ? (
+                        <span className="size-3.5 animate-spin rounded-full border-2 border-line border-t-brand" />
+                      ) : (
+                        <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M5 7h14M10 11v6M14 11v6" strokeLinecap="round" />
+                          <path d="M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
                     </button>
                   </li>
                 )

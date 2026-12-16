@@ -1,21 +1,12 @@
-import { cookies } from 'next/headers'
+import { BackendError, requestBackend } from './backend'
 
 /**
- * 登录态的唯一边界。
+ * 认证相关的服务端逻辑（只在 Route Handler 中使用）。
  *
- * 现在登录接口还没定，这里先用「本地模拟」把链路跑通：
- *   表单 → POST /api/auth/login → loginWithPassword() → 写 httpOnly Cookie → SSR 读 Cookie
- *
- * 等后端接口定下来之后，只需要改本文件的三个函数（loginWithPassword / startSession / getSessionUser），
- * 页面和组件都不用动：
- *   - 若后端直接返回 Set-Cookie：把 startSession 换成转发后端响应头；
- *   - 若后端返回 token：loginWithPassword 拿 token，startSession 把它写进 Cookie，
- *     getSessionUser 再拿 Cookie 去查 /auth/me。
+ * 浏览器把后端签发的 JWT 存在 localStorage，每次请求 /api/* 时带
+ * `Authorization: Bearer <token>`；Route Handler 用 getBearerToken 取出后
+ * 转发给后端。服务端不再读写 Cookie，也不再承担 SSR 登录态。
  */
-
-export const SESSION_COOKIE = 'agent_session'
-
-const SESSION_MAX_AGE = 60 * 60 * 24 * 7 // 7 天
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -27,83 +18,98 @@ export type SessionUser = {
 
 export type LoginInput = {
   email: string
-  password: string
+  otpCode: string
 }
 
-/** 可以直接把 message 抛给用户看的登录错误 */
+/** 可以直接把 message 抛给用户看的认证错误 */
 export class AuthError extends Error {
-  constructor(message: string) {
+  code: number
+
+  constructor(message: string, code = 400) {
     super(message)
     this.name = 'AuthError'
+    this.code = code
   }
 }
 
-export async function getSessionUser(): Promise<SessionUser | null> {
-  const store = await cookies()
-  const raw = store.get(SESSION_COOKIE)?.value
-  if (!raw) return null
-  return decodeSession(raw)
+type BackendUser = {
+  id: string
+  email: string
+  status: number
+  created_at: string
 }
 
-export async function loginWithPassword({
-  email,
-  password,
-}: LoginInput): Promise<SessionUser> {
-  if (!EMAIL_RE.test(email)) {
+function toSessionUser(user: BackendUser): SessionUser {
+  return {
+    id: user.id,
+    name: user.email.split('@')[0] || '用户',
+    email: user.email,
+  }
+}
+
+function toAuthError(error: unknown): Error {
+  if (error instanceof BackendError) {
+    return new AuthError(error.message, error.code)
+  }
+  return error instanceof Error ? error : new AuthError('请求失败，请稍后再试')
+}
+
+/** 从请求头里取 `Authorization: Bearer <token>` */
+export function getBearerToken(request: Request): string | null {
+  const header = request.headers.get('authorization') ?? ''
+  if (!header.toLowerCase().startsWith('bearer ')) return null
+  const token = header.slice(7).trim()
+  return token || null
+}
+
+/** 用 token 调后端 /api/auth/getUser 校验并拿到当前用户 */
+export async function fetchCurrentUser(token: string): Promise<SessionUser> {
+  const user = await requestBackend<BackendUser>('/api/auth/getUser', { token })
+  return toSessionUser(user)
+}
+
+/** 发送验证码：开发环境下后端直接把验证码放在 data 里返回 */
+export async function requestOtpCode(email: string): Promise<string> {
+  const trimmed = email.trim()
+  if (!EMAIL_RE.test(trimmed)) {
     throw new AuthError('请输入正确的邮箱地址')
   }
-  if (password.length < 6) {
-    throw new AuthError('邮箱或密码不正确')
+
+  try {
+    return await requestBackend<string>('/api/auth/sendOTPCode', {
+      query: { email: trimmed },
+    })
+  } catch (error) {
+    throw toAuthError(error)
+  }
+}
+
+/** 邮箱 + 验证码登录；后端查不到用户会自动注册，返回 token 和用户信息 */
+export async function loginWithOtp({
+  email,
+  otpCode,
+}: LoginInput): Promise<{ token: string; user: SessionUser }> {
+  const trimmedEmail = email.trim()
+  const trimmedCode = otpCode.trim()
+
+  if (!EMAIL_RE.test(trimmedEmail)) {
+    throw new AuthError('请输入正确的邮箱地址')
+  }
+  if (!/^\d{6}$/.test(trimmedCode)) {
+    throw new AuthError('请输入 6 位数字验证码')
   }
 
-  // TODO(接后端)：换成真实请求，例如
-  //   const res = await fetch(`${AGENT_API_BASE}/auth/login`, { method: 'POST', ... })
-  // 服务端取数用绝对地址（compose 里的服务名），浏览器请求走 /api 相对路径，两套 base 不要混。
-  const name = email.split('@')[0] || '用户'
-
-  return { id: 'u_demo', name, email }
-}
-
-export async function startSession(user: SessionUser): Promise<void> {
-  const store = await cookies()
-  store.set(SESSION_COOKIE, encodeSession(user), {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: SESSION_MAX_AGE,
-  })
-}
-
-export async function destroySession(): Promise<void> {
-  const store = await cookies()
-  store.delete(SESSION_COOKIE)
-}
-
-/**
- * 模拟凭证：base64url(JSON)，没有签名，只用于本地把流程跑通。
- * 接后端后应该改成后端签发的 token（或干脆只存一个不透明 session id）。
- */
-function encodeSession(user: SessionUser): string {
-  return Buffer.from(JSON.stringify(user), 'utf8').toString('base64url')
-}
-
-function decodeSession(raw: string): SessionUser | null {
   try {
-    const parsed: unknown = JSON.parse(
-      Buffer.from(raw, 'base64url').toString('utf8'),
-    )
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      typeof (parsed as SessionUser).id === 'string' &&
-      typeof (parsed as SessionUser).name === 'string' &&
-      typeof (parsed as SessionUser).email === 'string'
-    ) {
-      return parsed as SessionUser
-    }
-    return null
-  } catch {
-    return null
+    const result = await requestBackend<{
+      token: string
+      jti: string
+      user: BackendUser
+    }>('/api/auth/login', {
+      method: 'POST',
+      body: { email: trimmedEmail, otpCode: trimmedCode },
+    })
+    return { token: result.token, user: toSessionUser(result.user) }
+  } catch (error) {
+    throw toAuthError(error)
   }
 }

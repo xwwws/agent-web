@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect } from 'react'
+import type { SessionUser } from '@/lib/auth'
 import LoginForm from './LoginForm'
 
 type Props = {
   open: boolean
   hint?: string
   onClose: () => void
-  onSuccess: () => void
+  onSuccess: (user: SessionUser | null) => void
 }
 
 export default function LoginDialog({ open, hint, onClose, onSuccess }: Props) {
@@ -68,8 +69,8 @@ export default function LoginDialog({ open, hint, onClose, onSuccess }: Props) {
         </div>
 
         <p className="mt-5 rounded-xl border border-dashed border-line bg-canvas px-3.5 py-2.5 text-[12px] leading-5 text-ink-3">
-          登录接口还没接后端：任意邮箱 + 6 位以上密码都能通过，只为把 Cookie
-          链路跑通。
+          输入邮箱获取验证码即可登录，未注册的邮箱会自动创建账号。验证码 5
+          分钟内有效，开发环境会直接显示在表单里。
         </p>
       </div>
     </div>
