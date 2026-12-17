@@ -106,3 +106,113 @@ export function sendMessage(
     body: JSON.stringify({ conversationId: conversationId ?? undefined, content }),
   })
 }
+
+/** 后端流式事件的类型值（对应 chat_schema.streamResType） */
+type StreamEvent = {
+  type: 'message_down_DB' | 'delta' | 'model_down_db'
+  conversationId?: string
+  delta?: string
+  message?: ApiMessage
+}
+
+/** 流式会话的回调集合 */
+export type StreamChatHandlers = {
+  /** 首帧：拿到会话 id（新会话时前端靠这个确定 targetId） */
+  onConversation?: (conversationId: string) => void
+  /** 每个增量文本块 */
+  onDelta: (text: string) => void
+  /** 末帧：模型回复整段落库后的消息 */
+  onDone?: (message: ApiMessage) => void
+}
+
+/**
+ * 流式发送消息：POST /api/chat，逐块读取后端标准 SSE 流（data: <json>\n\n）。
+ */
+export async function streamChat(
+  conversationId: string | null,
+  content: string,
+  handlers: StreamChatHandlers,
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+
+  let res: Response
+  try {
+    res = await fetch('/api/chat', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ conversationId, content }),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new ClientApiError('无法连接服务，请确认服务已经启动', 0)
+  }
+
+  // 非 2xx：和普通请求一样读 {code, msg} 外壳报错
+  if (!res.ok) {
+    let payload: { code?: number; msg?: string } | null = null
+    try {
+      payload = await res.json()
+    } catch {
+      // ignore
+    }
+    throw new ClientApiError(
+      payload?.msg ?? `请求失败（${res.status}）`,
+      payload?.code ?? res.status,
+    )
+  }
+
+  if (!res.body) throw new ClientApiError('服务未返回数据流', 500)
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  const handleEvent = (block: string) => {
+    // 标准 SSE：一个事件块里取所有 data: 行，拼起来（这里每帧只有一行）
+    const dataLines = block
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+    if (dataLines.length === 0) return
+    const data = dataLines.join('\n').trim()
+    if (!data) return
+    let event: StreamEvent
+    try {
+      event = JSON.parse(data) as StreamEvent
+    } catch {
+      return
+    }
+    if (event.type === 'message_down_DB' && event.conversationId) {
+      handlers.onConversation?.(event.conversationId)
+    } else if (event.type === 'delta' && typeof event.delta === 'string') {
+      handlers.onDelta(event.delta)
+    } else if (event.type === 'model_down_db' && event.message) {
+      handlers.onDone?.(event.message)
+    }
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      // 标准 SSE 用空行（\n\n）分隔事件；兼容 \r\n\r\n
+      let idx = buffer.indexOf('\n\n')
+      while (idx === -1 && buffer.includes('\r\n\r\n')) idx = buffer.indexOf('\r\n\r\n')
+      while (idx !== -1) {
+        const sep = buffer.startsWith('\r\n\r\n', idx) ? '\r\n\r\n' : '\n\n'
+        handleEvent(buffer.slice(0, idx))
+        buffer = buffer.slice(idx + sep.length)
+        idx = buffer.indexOf('\n\n')
+        while (idx === -1 && buffer.includes('\r\n\r\n')) idx = buffer.indexOf('\r\n\r\n')
+      }
+    }
+    // 流结束后处理残留的最后一个事件
+    buffer += decoder.decode()
+    handleEvent(buffer)
+  } finally {
+    reader.releaseLock()
+  }
+}

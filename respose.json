@@ -1,0 +1,51 @@
+{
+  "code": 200,
+  "msg": "ok",
+  "data": {
+    "id": "202612170954502efad9780add4fdc",
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "你好！很高兴见到你。我是GLM大语言模型，有什么我可以帮你解答或处理的问题吗？",
+          "refusal": null,
+          "role": "assistant",
+          "annotations": null,
+          "audio": null,
+          "function_call": null,
+          "tool_calls": null,
+          "reasoning_content": "1. **分析用户输入：** 用户说了“你好”（Nǐ hǎo），意思是“Hello”。\n2. **识别意图：** 用户正在发起对话。他们希望得到一个礼貌且有帮助的回应。\n3. **确定适当的回应：**\n    *   以礼貌的问候开始（例如，“你好”，“你好呀”）。\n    *   介绍自己（可选，但有助于建立语境）。\n    *   提供帮助（例如，“请问有什么我可以帮你的吗？”）。\n4. **起草回应（内心独白/尝试）：**\n    *   *选项 1（简单）：* 你好。（太简短）。\n    *   *选项 2（礼貌）：* 你好！有什么我可以帮你的吗？（不错，标准）。\n    *   *选项 3（友好）：* 你好呀！我是GLM大模型，很高兴为你服务。（更详细，自我介绍）。\n5. **优化回应：** 一个平衡、礼貌且热情的回应是最好的。\n    *   “你好！有什么我可以帮你的吗？”（你好！有什么我可以帮你的吗？）\n6. **最终润色（中文）：** 你好！很高兴见到你。我是GLM大语言模型，有什么我可以帮你解答或处理的问题吗？"
+        }
+      }
+    ],
+    "created": 1797472503,
+    "model": "GLM-4.7-Flash",
+    "object": "chat.completion",
+    "metadata": null,
+    "moderation": null,
+    "service_tier": null,
+    "system_fingerprint": null,
+    "usage": {
+      "completion_tokens": 290,
+      "prompt_tokens": 6,
+      "total_tokens": 296,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": null,
+        "audio_tokens": null,
+        "reasoning_tokens": 266,
+        "rejected_prediction_tokens": null,
+        "text_tokens": null
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cache_write_tokens": null,
+        "cached_tokens": 4,
+        "image_tokens": null,
+        "text_tokens": null
+      }
+    },
+    "request_id": "202612170954502efad9780add4fdc"
+  }
+}

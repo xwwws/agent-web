@@ -87,6 +87,35 @@ export async function requestBackend<T>(
   return (payload?.data ?? null) as T
 }
 
+/**
+ * 流式请求后端：只返回原始 Response，不读 body。
+ * 供 Route Handler 把后端的 SSE 流透传给浏览器。
+ */
+export async function streamBackend(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST'
+    token?: string | null
+    body?: unknown
+  } = {},
+): Promise<Response> {
+  const { method = 'POST', token, body } = options
+  const headers: Record<string, string> = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+
+  try {
+    return await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new BackendError('无法连接后端服务，请确认后端已启动', 502)
+  }
+}
+
 /** 把后端异常转成可以放进 NextResponse 的 {code, msg}。 */
 export function toErrorPayload(error: unknown): { code: number; msg: string } {
   if (error instanceof BackendError) {

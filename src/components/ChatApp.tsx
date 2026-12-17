@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import type { SessionUser } from '@/lib/auth'
 import {
   ClientApiError,
@@ -8,7 +10,7 @@ import {
   fetchConversations,
   fetchMe,
   fetchMessages,
-  sendMessage,
+  streamChat,
 } from '@/lib/client-api'
 import { clearToken, getToken } from '@/lib/client-auth'
 import { mapMessage } from '@/lib/conversations'
@@ -205,10 +207,12 @@ export default function ChatApp({ initialConversationId = null }: Props) {
     }
   }, [user])
 
+  // 流式增量时消息条数不变、只有最后一条内容在增长，所以把内容长度也放进依赖
+  const lastMessageLength = messages[messages.length - 1]?.content.length ?? 0
   useEffect(() => {
     const node = scrollRef.current
     if (node) node.scrollTop = node.scrollHeight
-  }, [messages.length, activeId])
+  }, [messages.length, lastMessageLength, activeId])
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const clipboard = event.clipboardData
@@ -265,30 +269,72 @@ export default function ChatApp({ initialConversationId = null }: Props) {
     setDraft('')
     setSending(true)
 
-    try {
-      const convoId = activeId
-      // 没有选中会话时不传会话 id，后端会自动创建新会话并返回 conversation_id
-      const message = await sendMessage(convoId, text)
-      const targetId = message.conversation_id || convoId
-      if (!targetId) throw new Error('后端未返回会话 id')
+    // 乐观插入：新会话尚无 id，先用临时 key 承接消息，首帧拿到真实 id 后再迁移
+    const optimisticKey = activeId ?? `__pending_${createImageId()}`
+    const userMessage: ChatMessage = {
+      id: createImageId(),
+      role: 'user',
+      content: text,
+    }
+    const assistantId = createImageId()
+    let resolvedId: string | null = activeId
+    setThreads((prev) => ({
+      ...prev,
+      [optimisticKey]: [
+        ...(prev[optimisticKey] ?? []),
+        userMessage,
+        { id: assistantId, role: 'assistant', content: '' },
+      ],
+    }))
 
-      const saved = mapMessage(message)
+    try {
+      await streamChat(activeId, text, {
+        onConversation: (conversationId) => {
+          resolvedId = conversationId
+          // 把临时 key 下的消息迁到真实会话 id 下
+          if (optimisticKey !== conversationId) {
+            setThreads((prev) => {
+              const pending = prev[optimisticKey] ?? []
+              const { [optimisticKey]: _removed, ...rest } = prev
+              return {
+                ...rest,
+                [conversationId]: [...(prev[conversationId] ?? []), ...pending],
+              }
+            })
+          }
+          setActiveId(conversationId)
+          writeConversationIdToUrl(conversationId)
+        },
+        onDelta: (delta) => {
+          const targetId = resolvedId ?? optimisticKey
+          setThreads((prev) => ({
+            ...prev,
+            [targetId]: (prev[targetId] ?? []).map((m) =>
+              m.id === assistantId ? { ...m, content: m.content + delta } : m,
+            ),
+          }))
+        },
+        onDone: (message) => {
+          const saved = mapMessage(message)
+          const targetId = resolvedId ?? optimisticKey
+          // 用落库后的真实消息替换临时 assistant 消息（拿到真实 id 和内容）
+          setThreads((prev) => ({
+            ...prev,
+            [targetId]: (prev[targetId] ?? []).map((m) =>
+              m.id === assistantId ? saved : m,
+            ),
+          }))
+        },
+      })
+    } catch (error) {
+      // 发送失败：移除乐观插入的两条消息，把内容还给输入框
+      const failedKey = resolvedId ?? optimisticKey
       setThreads((prev) => ({
         ...prev,
-        [targetId]: [...(prev[targetId] ?? []), saved],
+        [failedKey]: (prev[failedKey] ?? []).filter(
+          (m) => m.id !== userMessage.id && m.id !== assistantId,
+        ),
       }))
-      setActiveId(targetId)
-      writeConversationIdToUrl(targetId)
-
-      // 刷新侧栏：新会话会出现在列表里，已有会话的 updated_at 也会更新
-      try {
-        const list = await fetchConversations()
-        setItems(list)
-      } catch {
-        // 列表刷新失败不影响消息已经发出
-      }
-    } catch (error) {
-      // 发送失败：把内容还给输入框，避免用户重打
       setDraft(text)
       if (error instanceof ClientApiError && error.code === 401) {
         pendingDraft.current = text
@@ -502,8 +548,10 @@ export default function ChatApp({ initialConversationId = null }: Props) {
                   </div>
                 ) : (
                   <div key={message.id} className="flex justify-start">
-                    <div className="max-w-[80%] rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-6 text-ink">
-                      {message.content}
+                    <div className="md-body max-w-[80%] rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-2.5 text-[15px] leading-6 text-ink">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {message.content}
+                      </ReactMarkdown>
                     </div>
                   </div>
                 ),
