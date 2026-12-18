@@ -13,7 +13,7 @@ import {
   streamChat,
 } from '@/lib/client-api'
 import { clearToken, getToken } from '@/lib/client-auth'
-import { mapMessage } from '@/lib/conversations'
+import { formatTimeLabel, mapMessage } from '@/lib/conversations'
 import type { ChatMessage, Conversation } from '@/lib/conversations'
 import ConfirmDialog from './ConfirmDialog'
 import LoginDialog from './LoginDialog'
@@ -193,8 +193,10 @@ export default function ChatApp({ initialConversationId = null }: Props) {
   }, [items])
 
   // 选中会话后如果还没加载过消息，就去后端查一次
+  // local_ 前缀是前端乐观创建的临时会话，后端不存在，跳过
   useEffect(() => {
     if (!user || !activeId) return
+    if (activeId.startsWith('local_')) return
     if (threads[activeId]) return
     void loadMessages(activeId)
   }, [user, activeId, threads])
@@ -269,8 +271,21 @@ export default function ChatApp({ initialConversationId = null }: Props) {
     setDraft('')
     setSending(true)
 
-    // 乐观插入：新会话尚无 id，先用临时 key 承接消息，首帧拿到真实 id 后再迁移
-    const optimisticKey = activeId ?? `__pending_${createImageId()}`
+    // 新对话：前端先乐观创建一个 local_ 前缀的临时会话，用户立刻进入这个会话页面
+    const isNewChat = activeId === null
+    const localId = isNewChat ? `local_${createImageId()}` : null
+    const sessionKey = localId ?? activeId as string
+
+    if (localId) {
+      const nowLabel = formatTimeLabel(new Date().toISOString())
+      setItems((prev) => [
+        { id: localId, title: text, updatedAtLabel: nowLabel, messages: [] },
+        ...prev,
+      ])
+      setActiveId(localId)
+      writeConversationIdToUrl(localId)
+    }
+
     const userMessage: ChatMessage = {
       id: createImageId(),
       role: 'user',
@@ -280,33 +295,63 @@ export default function ChatApp({ initialConversationId = null }: Props) {
     let resolvedId: string | null = activeId
     setThreads((prev) => ({
       ...prev,
-      [optimisticKey]: [
-        ...(prev[optimisticKey] ?? []),
+      [sessionKey]: [
+        ...(prev[sessionKey] ?? []),
         userMessage,
         { id: assistantId, role: 'assistant', content: '' },
       ],
     }))
 
     try {
-      await streamChat(activeId, text, {
-        onConversation: (conversationId) => {
+      // 新对话给后端传 null，让后端创建真实会话；local_ id 只在前端本地用
+      await streamChat(isNewChat ? null : activeId, text, {
+        onConversation: (conversation) => {
+          const conversationId = conversation.id
           resolvedId = conversationId
-          // 把临时 key 下的消息迁到真实会话 id 下
-          if (optimisticKey !== conversationId) {
+          // 首帧拿到真实会话（id + 后端生成或已有的标题）
+          if (localId) {
+            // 1. threads：临时 key → 真实 id
             setThreads((prev) => {
-              const pending = prev[optimisticKey] ?? []
-              const { [optimisticKey]: _removed, ...rest } = prev
+              const pending = prev[localId] ?? []
+              const { [localId]: _removed, ...rest } = prev
               return {
                 ...rest,
-                [conversationId]: [...(prev[conversationId] ?? []), ...pending],
+                [conversationId]: [...(rest[conversationId] ?? []), ...pending],
               }
             })
+            // 2. 侧栏会话项：local_ id → 真实 id，标题和更新时间以服务端为准
+            // （乐观项标题先放的是用户消息原文，这里换成后端生成的会话标题）
+            setItems((prev) =>
+              prev.map((item) =>
+                item.id === localId
+                  ? {
+                      ...item,
+                      id: conversationId,
+                      title: conversation.title,
+                      updatedAtLabel: conversation.updatedAtLabel,
+                    }
+                  : item,
+              ),
+            )
+          } else {
+            // 已有会话：后端同样回传 conversationInfo，以服务端标题刷新侧栏项
+            setItems((prev) =>
+              prev.map((item) =>
+                item.id === conversationId
+                  ? {
+                      ...item,
+                      title: conversation.title,
+                      updatedAtLabel: conversation.updatedAtLabel,
+                    }
+                  : item,
+              ),
+            )
           }
           setActiveId(conversationId)
           writeConversationIdToUrl(conversationId)
         },
         onDelta: (delta) => {
-          const targetId = resolvedId ?? optimisticKey
+          const targetId = resolvedId ?? sessionKey
           setThreads((prev) => ({
             ...prev,
             [targetId]: (prev[targetId] ?? []).map((m) =>
@@ -316,7 +361,7 @@ export default function ChatApp({ initialConversationId = null }: Props) {
         },
         onDone: (message) => {
           const saved = mapMessage(message)
-          const targetId = resolvedId ?? optimisticKey
+          const targetId = resolvedId ?? sessionKey
           // 用落库后的真实消息替换临时 assistant 消息（拿到真实 id 和内容）
           setThreads((prev) => ({
             ...prev,
@@ -327,14 +372,19 @@ export default function ChatApp({ initialConversationId = null }: Props) {
         },
       })
     } catch (error) {
-      // 发送失败：移除乐观插入的两条消息，把内容还给输入框
-      const failedKey = resolvedId ?? optimisticKey
+      // 发送失败：移除乐观插入的会话项和消息，把内容还给输入框
+      const failedKey = resolvedId ?? sessionKey
       setThreads((prev) => ({
         ...prev,
         [failedKey]: (prev[failedKey] ?? []).filter(
           (m) => m.id !== userMessage.id && m.id !== assistantId,
         ),
       }))
+      if (localId) {
+        setItems((prev) => prev.filter((item) => item.id !== failedKey))
+        setActiveId(null)
+        writeConversationIdToUrl(null)
+      }
       setDraft(text)
       if (error instanceof ClientApiError && error.code === 401) {
         pendingDraft.current = text
@@ -610,6 +660,8 @@ export default function ChatApp({ initialConversationId = null }: Props) {
                 onChange={(event) => setDraft(event.target.value)}
                 onPaste={handlePaste}
                 onKeyDown={(event) => {
+                  // 输入法合成期间（中文选字等）按 Enter 是确认候选词，不是发送
+                  if (event.nativeEvent.isComposing) return
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault()
                     void handleSend()

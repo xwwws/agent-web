@@ -110,15 +110,16 @@ export function sendMessage(
 /** 后端流式事件的类型值（对应 chat_schema.streamResType） */
 type StreamEvent = {
   type: 'message_down_DB' | 'delta' | 'model_down_db'
-  conversationId?: string
+  /** 首帧 message_down_DB：会话信息（id、标题、时间），新会话时标题由模型生成 */
+  conversationInfo?: ApiConversation
   delta?: string
   message?: ApiMessage
 }
 
 /** 流式会话的回调集合 */
 export type StreamChatHandlers = {
-  /** 首帧：拿到会话 id（新会话时前端靠这个确定 targetId） */
-  onConversation?: (conversationId: string) => void
+  /** 首帧：拿到会话信息（新会话靠它替换临时 id 并更新标题，已有会话也可刷新标题） */
+  onConversation?: (conversation: Conversation) => void
   /** 每个增量文本块 */
   onDelta: (text: string) => void
   /** 末帧：模型回复整段落库后的消息 */
@@ -178,18 +179,19 @@ export async function streamChat(
     if (dataLines.length === 0) return
     const data = dataLines.join('\n').trim()
     if (!data) return
-    let event: StreamEvent
+    let payload: StreamEvent
     try {
-      event = JSON.parse(data) as StreamEvent
+      payload = JSON.parse(data) as StreamEvent
     } catch {
       return
     }
-    if (event.type === 'message_down_DB' && event.conversationId) {
-      handlers.onConversation?.(event.conversationId)
-    } else if (event.type === 'delta' && typeof event.delta === 'string') {
-      handlers.onDelta(event.delta)
-    } else if (event.type === 'model_down_db' && event.message) {
-      handlers.onDone?.(event.message)
+    // 后端帧里没有 event 行，按 payload.type 分发
+    if (payload.type === 'message_down_DB' && payload.conversationInfo) {
+      handlers.onConversation?.(mapConversation(payload.conversationInfo))
+    } else if (payload.type === 'delta' && typeof payload.delta === 'string') {
+      handlers.onDelta(payload.delta)
+    } else if (payload.type === 'model_down_db' && payload.message) {
+      handlers.onDone?.(payload.message)
     }
   }
 
